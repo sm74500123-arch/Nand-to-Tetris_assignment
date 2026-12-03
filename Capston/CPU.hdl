@@ -1,0 +1,49 @@
+// CPU.hdl - the Hack CPU
+// Instruction bits: i xx a cccccc ddd jjj
+CHIP CPU {
+    IN  inM[16],         // value of M = RAM[A]
+        instruction[16], // instruction to execute
+        reset;           // 1 = restart the program
+
+    OUT outM[16],        // value to write to M
+        writeM,          // 1 = write to M
+        addressM[15],    // address in data memory
+        pc[15];          // address of next instruction
+
+    PARTS:
+    // instruction[15]: 0 = A-instruction, 1 = C-instruction
+    Not(in=instruction[15], out=isA);
+
+    // A register loads on an A-instruction, or when dest includes A
+    Mux16(a=instruction, b=aluOut, sel=instruction[15], out=aIn);
+    Or(a=isA, b=instruction[5], out=loadA);
+    ARegister(in=aIn, load=loadA, out=aOut, out[0..14]=addressM);
+
+    // D register loads only in a C-instruction with dest D
+    And(a=instruction[15], b=instruction[4], out=loadD);
+    DRegister(in=aluOut, load=loadD, out=dOut);
+
+    // The a-bit selects A or M as the second ALU input
+    Mux16(a=aOut, b=inM, sel=instruction[12], out=aOrM);
+    ALU(x=dOut, y=aOrM,
+        zx=instruction[11], nx=instruction[10],
+        zy=instruction[9],  ny=instruction[8],
+        f=instruction[7],   no=instruction[6],
+        out=aluOut, out=outM, zr=zr, ng=ng);
+
+    // Write to memory only in a C-instruction with dest M
+    And(a=instruction[15], b=instruction[3], out=writeM);
+
+    // Jump logic: j1 = "< 0", j2 = "= 0", j3 = "> 0"
+    Or(a=zr, b=ng, out=zeroOrNeg);
+    Not(in=zeroOrNeg, out=positive);
+    And(a=instruction[2], b=ng, out=jumpLt);
+    And(a=instruction[1], b=zr, out=jumpEq);
+    And(a=instruction[0], b=positive, out=jumpGt);
+    Or(a=jumpLt, b=jumpEq, out=jumpLe);
+    Or(a=jumpLe, b=jumpGt, out=jumpAny);
+    And(a=instruction[15], b=jumpAny, out=jump);
+
+    // Reset has priority, then jump, otherwise count up
+    PC(in=aOut, load=jump, inc=true, reset=reset, out[0..14]=pc);
+}
